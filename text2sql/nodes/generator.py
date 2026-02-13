@@ -11,6 +11,7 @@ from text2sql import config
 from text2sql.prompts import (
     SQL_GENERATOR_SYSTEM,
     SQL_GENERATOR_USER,
+    SQL_FIX_SYSTEM,
     SQL_FIX_USER,
 )
 from text2sql.schema_loader import load_full_schema, get_detailed_schema
@@ -19,15 +20,14 @@ from text2sql.schema_loader import load_full_schema, get_detailed_schema
 def generator_node(state: dict) -> dict:
     """
     Generate a SQL query from the plan and resolved values.
-    On retries (when state['error'] is set), sends the error for self-correction.
+    On retries (when state['error'] is set), sends the error for self-correction
+    WITH full context (plan, resolved values, schema).
     """
     schema_data = load_full_schema()
 
-    # Get detailed schema for the relevant tables
+    # Get detailed schema for the relevant tables (now includes resolver-enriched tables)
     relevant_tables = state.get("relevant_tables", [])
     detailed = get_detailed_schema(relevant_tables, schema_data)
-
-    system_prompt = SQL_GENERATOR_SYSTEM.format(detailed_schema=detailed)
 
     llm = ChatOllama(
         model=config.SQL_MODEL,
@@ -41,10 +41,18 @@ def generator_node(state: dict) -> dict:
     previous_sql = state.get("sql_query", "")
 
     if error and previous_sql:
-        # RETRY: send the error for self-correction
+        # RETRY: send error WITH full context so the LLM can actually fix it
         retries = state.get("retries", 0) + 1
         print(f"\n[Generator] Retry {retries}/{config.MAX_RETRIES} -- fixing SQL...")
+
+        plan = state.get("plan", "")
+        resolved = state.get("resolved_values", {})
+        resolved_str = json.dumps(resolved, indent=2) if isinstance(resolved, dict) else str(resolved)
+
+        system_prompt = SQL_FIX_SYSTEM.format(detailed_schema=detailed)
         user_prompt = SQL_FIX_USER.format(
+            plan=plan,
+            resolved_values=resolved_str,
             previous_sql=previous_sql,
             error=error,
         )
@@ -54,6 +62,8 @@ def generator_node(state: dict) -> dict:
         plan = state.get("plan", "")
         resolved = state.get("resolved_values", {})
         resolved_str = json.dumps(resolved, indent=2) if isinstance(resolved, dict) else str(resolved)
+
+        system_prompt = SQL_GENERATOR_SYSTEM.format(detailed_schema=detailed)
         user_prompt = SQL_GENERATOR_USER.format(
             plan=plan,
             resolved_values=resolved_str,

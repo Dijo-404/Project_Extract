@@ -29,7 +29,20 @@ Instructions:
 3. Identify any filter terms that need semantic resolution — words the user
    used that may not exactly match database values. For example, if the user
    says "police", the database might store "Defence" or "Government Service".
+   Similarly, "student" might be a role in host.roles, not a column on applicant_detail.
 4. Identify the columns to SELECT.
+
+CRITICAL RULES:
+- ONLY reference columns that ACTUALLY EXIST in the schema above. NEVER invent
+  or guess column names. If you're unsure whether a column exists, add the term
+  to filter_terms for semantic resolution instead of assuming a column name.
+- All table names MUST be schema-qualified (e.g., applicant.applicant_detail, NOT just applicant_detail).
+- The parent_detail table links to applicant_detail via applicant_detail_id.
+- The occupation in parent_detail is a free-text field, but applicant.occupations is a lookup table.
+- Consider is_deleted = false and is_active = true filters where appropriate.
+- When a user mentions a concept like "student", "teacher", "faculty", etc., these
+  are often ROLE NAMES or LOOKUP VALUES, not boolean columns. Add them as filter_terms
+  so the resolver can find the correct table and value.
 
 Respond ONLY with valid JSON in this exact format:
 {{
@@ -42,12 +55,6 @@ Respond ONLY with valid JSON in this exact format:
   "aggregation": null,
   "notes": "Any additional reasoning"
 }}
-
-IMPORTANT:
-- All table names MUST be schema-qualified (e.g., applicant.applicant_detail, NOT just applicant_detail).
-- The parent_detail table links to applicant_detail via applicant_detail_id.
-- The occupation in parent_detail is a free-text field, but applicant.occupations is a lookup table.
-- Consider is_deleted = false and is_active = true filters where appropriate.
 """
 
 PLANNER_USER = """\
@@ -69,13 +76,18 @@ Database schema for the relevant tables:
 
 Rules:
 1. ALWAYS use fully schema-qualified table names (e.g., applicant.applicant_detail).
-2. Use the resolved values EXACTLY as provided — do NOT guess new values.
-3. Add standard safety filters: is_deleted = false, is_active = true (where columns exist).
+2. The "resolved_values" section is CRITICAL. It tells you the ACTUAL database values
+   and which table.column they come from. You MUST use this information to:
+   - Determine which tables to JOIN (based on the column source like "host.roles.name")
+   - Write accurate WHERE clauses using the exact resolved values
+   - NEVER ignore resolved values or substitute your own guesses
+3. Add standard safety filters: is_deleted = false, is_active = true (where those columns exist in the schema above).
 4. Use explicit JOINs (never implicit comma joins).
 5. Alias tables for readability (e.g., applicant.applicant_detail AS ad).
 6. Return ONLY the raw SQL query, no markdown, no explanation, no backticks.
 7. End the query with a semicolon.
 8. LIMIT results to 50 rows unless the question asks for a count or aggregate.
+9. Only reference columns that exist in the schema above. Do NOT invent columns.
 
 EXAMPLES:
 
@@ -121,16 +133,41 @@ Write the SQL query:"""
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# SQL FIX PROMPT — When the validator catches an error, re-generate
+# SQL FIX PROMPT — When the validator catches an error, re-generate with
+#                  full context (not just the error)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-SQL_FIX_USER = """\
-The previous SQL query failed with this error:
+SQL_FIX_SYSTEM = """\
+You are an expert PostgreSQL SQL writer fixing a failed query.
 
-Previous SQL:
+Database schema for the relevant tables:
+{detailed_schema}
+
+Rules:
+1. ALWAYS use fully schema-qualified table names (e.g., applicant.applicant_detail).
+2. ONLY use columns that exist in the schema above. The previous query likely
+   failed because it referenced a non-existent column — check the schema carefully.
+3. Use the resolved values to determine the correct tables and WHERE clauses.
+4. Add standard safety filters: is_deleted = false, is_active = true (where those columns exist).
+5. Use explicit JOINs.
+6. Return ONLY the corrected raw SQL, no markdown, no explanation, no backticks.
+7. End with a semicolon.
+8. LIMIT to 50 rows unless it's a count/aggregate."""
+
+SQL_FIX_USER = """\
+The previous SQL query failed. Here is the full context:
+
+Original plan:
+{plan}
+
+Resolved values (ACTUAL database values — use these!):
+{resolved_values}
+
+Previous SQL that failed:
 {previous_sql}
 
 Error:
 {error}
 
-Fix the SQL query. Return ONLY the corrected raw SQL, no explanation:"""
+Fix the SQL query. Use the resolved values and schema to write a correct query.
+Return ONLY the corrected raw SQL:"""

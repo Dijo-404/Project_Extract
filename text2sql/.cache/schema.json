@@ -818,6 +818,11 @@
           "name": "govt_school_eligible",
           "type": "character varying",
           "nullable": true
+        },
+        {
+          "name": "lead_registration_id",
+          "type": "uuid",
+          "nullable": true
         }
       ]
     },
@@ -5914,6 +5919,107 @@
         },
         {
           "name": "deleted_by",
+          "type": "uuid",
+          "nullable": true
+        }
+      ]
+    },
+    "applicant.lead_registration": {
+      "schema": "applicant",
+      "table": "lead_registration",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "character varying",
+          "nullable": false
+        },
+        {
+          "name": "phone",
+          "type": "character varying",
+          "nullable": true
+        },
+        {
+          "name": "email",
+          "type": "character varying",
+          "nullable": false
+        },
+        {
+          "name": "source",
+          "type": "character varying",
+          "nullable": true
+        },
+        {
+          "name": "assigned_counselor_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "character varying",
+          "nullable": true
+        },
+        {
+          "name": "institution_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "is_deleted",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "nullable": true
+        },
+        {
+          "name": "modified_by",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "modified_at",
+          "type": "timestamp with time zone",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "nullable": true
+        },
+        {
+          "name": "deleted_by",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "course_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "lead_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "applicant_detail_id",
           "type": "uuid",
           "nullable": true
         }
@@ -20398,6 +20504,10 @@
       "to": "applicant.applicant_detail.id"
     },
     {
+      "from": "applicant.lead_registration.applicant_detail_id",
+      "to": "applicant.applicant_detail.id"
+    },
+    {
       "from": "applicant.reopened_sections.applicant_detail_id",
       "to": "applicant.applicant_detail.id"
     },
@@ -20414,12 +20524,12 @@
       "to": "host.apps.id"
     },
     {
-      "from": "host.role_menu_permissions.app_id",
-      "to": "host.apps.id"
-    },
-    {
       "from": "host.role_menu_permissions.menu_id",
       "to": "host.app_menus.id"
+    },
+    {
+      "from": "host.role_menu_permissions.app_id",
+      "to": "host.apps.id"
     },
     {
       "from": "host.roles.app_id",
