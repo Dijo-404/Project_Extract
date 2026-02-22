@@ -11,6 +11,7 @@ from tabulate import tabulate
 from text2sql.graph import run_query
 from text2sql.schema_loader import load_full_schema
 from text2sql.semantic_layer import build_value_index
+from text2sql.query_cache import save_successful_query
 
 
 BANNER = """
@@ -110,6 +111,13 @@ def main():
         try:
             state = run_query(question)
             _display_results(state)
+
+            # Cache successful queries for future few-shot examples
+            if state.get("results") is not None and not state.get("error"):
+                row_count = state.get("row_count", 0)
+                sql = state.get("sql_query", "")
+                if sql and row_count > 0:
+                    save_successful_query(question, sql, row_count)
 
             # Show the generated SQL for reference
             sql = state.get("sql_query", "")

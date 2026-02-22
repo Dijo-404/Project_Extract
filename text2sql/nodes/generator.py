@@ -1,6 +1,7 @@
 """
 Node C: SQL Generator — Takes the plan + resolved values and generates SQL
-using the LLM. Also handles retry with error feedback.
+using the LLM. Also handles retry with error feedback and uses cached
+successful queries as few-shot examples.
 """
 
 import json
@@ -15,6 +16,7 @@ from text2sql.prompts import (
     SQL_FIX_USER,
 )
 from text2sql.schema_loader import load_full_schema, get_detailed_schema
+from text2sql.query_cache import get_few_shot_examples
 
 
 def generator_node(state: dict) -> dict:
@@ -28,6 +30,10 @@ def generator_node(state: dict) -> dict:
     # Get detailed schema for the relevant tables (now includes resolver-enriched tables)
     relevant_tables = state.get("relevant_tables", [])
     detailed = get_detailed_schema(relevant_tables, schema_data)
+
+    # Get cached few-shot examples for better SQL quality
+    question = state.get("question", "")
+    few_shot = get_few_shot_examples(question)
 
     llm = ChatOllama(
         model=config.SQL_MODEL,
@@ -63,7 +69,10 @@ def generator_node(state: dict) -> dict:
         resolved = state.get("resolved_values", {})
         resolved_str = json.dumps(resolved, indent=2) if isinstance(resolved, dict) else str(resolved)
 
-        system_prompt = SQL_GENERATOR_SYSTEM.format(detailed_schema=detailed)
+        system_prompt = SQL_GENERATOR_SYSTEM.format(
+            detailed_schema=detailed,
+            few_shot_examples=few_shot if few_shot else "No previous examples available.",
+        )
         user_prompt = SQL_GENERATOR_USER.format(
             plan=plan,
             resolved_values=resolved_str,

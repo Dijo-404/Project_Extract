@@ -29,12 +29,8 @@ def planner_node(state: dict) -> dict:
         if desc:
             described_lines.append(f"  {table_name}: {desc}")
         else:
-            # Compact: just table name + column names (skip audit columns)
-            info = schema_data["tables"][table_name]
-            skip = {"created_at", "created_by", "modified_at", "modified_by",
-                    "deleted_at", "deleted_by", "is_active", "is_deleted"}
-            cols = [c["name"] for c in info["columns"] if c["name"] not in skip]
-            other_lines.append(f"  {table_name}: {', '.join(cols)}")
+            # Compact: just table name (no columns — keeps prompt small)
+            other_lines.append(f"  {table_name}")
 
     fk_list = "\n".join(
         f"  {fk['from']} -> {fk['to']}" for fk in schema_data["foreign_keys"]

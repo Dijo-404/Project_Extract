@@ -1,10 +1,12 @@
 """
 Schema loader — extracts and caches table/column/FK metadata from the database.
 Provides LLM-friendly text descriptions of the schema.
+Includes join graph construction and BFS path finding for multi-hop joins.
 """
 
 import json
 import os
+from collections import deque
 
 from text2sql import config
 from text2sql.db import get_connection
@@ -120,7 +122,8 @@ def get_table_list_description(schema_data: dict) -> str:
 
 def get_detailed_schema(table_names: list[str], schema_data: dict) -> str:
     """
-    Return full DDL-style description for specific tables.
+    Return full DDL-style description for specific tables, including
+    column types for accurate SQL generation.
     Used by the SQL generator after the planner selects relevant tables.
     """
     lines = []
@@ -146,4 +149,149 @@ def get_detailed_schema(table_names: list[str], schema_data: dict) -> str:
         for fk in relevant_fks:
             lines.append(f"  {fk['from']} REFERENCES {fk['to']}")
 
+    # Add inferred join paths (column name conventions)
+    inferred = _infer_join_hints(table_names, schema_data)
+    if inferred:
+        lines.append("")
+        lines.append("INFERRED JOIN HINTS (based on column naming conventions):")
+        for hint in inferred:
+            lines.append(f"  {hint}")
+
     return "\n".join(lines)
+
+
+# ── Join Graph and BFS Path Finding ─────────────────────────────────────────
+
+def build_join_graph(schema_data: dict) -> dict[str, list[dict]]:
+    """
+    Build a join graph from both explicit FKs and inferred column name
+    conventions (e.g., user_id -> users.id, role_id -> roles.id).
+
+    Returns: adjacency list {table_name: [{target, join_condition, source}, ...]}
+    """
+    graph: dict[str, list[dict]] = {}
+    tables = schema_data["tables"]
+
+    # 1. Explicit foreign keys
+    for fk in schema_data["foreign_keys"]:
+        from_parts = fk["from"].rsplit(".", 1)  # "schema.table.col" -> ["schema.table", "col"]
+        to_parts = fk["to"].rsplit(".", 1)
+        if len(from_parts) != 2 or len(to_parts) != 2:
+            continue
+
+        from_table, from_col = from_parts
+        to_table, to_col = to_parts
+
+        edge = {"target": to_table, "join": f"{from_table}.{from_col} = {to_table}.{to_col}", "source": "FK"}
+        graph.setdefault(from_table, []).append(edge)
+
+        # Bidirectional
+        reverse = {"target": from_table, "join": f"{to_table}.{to_col} = {from_table}.{from_col}", "source": "FK"}
+        graph.setdefault(to_table, []).append(reverse)
+
+    # 2. Inferred joins via column naming conventions
+    #    e.g., "user_id" in applicant_detail -> host.users.id
+    all_tables = set(tables.keys())
+    id_tables = {}  # "users" -> "host.users", "roles" -> "host.roles"
+    for tname in all_tables:
+        short = tname.rsplit(".", 1)[-1]  # "host.users" -> "users"
+        id_tables[short] = tname
+
+    for tname, info in tables.items():
+        for col in info["columns"]:
+            col_name = col["name"]
+            # Pattern: xxx_id -> look for table named xxx or xxxs
+            if col_name.endswith("_id") and col_name != "id":
+                base = col_name[:-3]  # "user_id" -> "user"
+                candidates = [
+                    base,           # exact: "user" table
+                    base + "s",     # plural: "users" table
+                    base + "es",    # plural: "statuses" table
+                ]
+                for candidate in candidates:
+                    if candidate in id_tables:
+                        target = id_tables[candidate]
+                        if target != tname:  # Don't self-join
+                            # Check target actually has an "id" column
+                            target_cols = {c["name"] for c in tables[target]["columns"]}
+                            if "id" in target_cols:
+                                edge = {
+                                    "target": target,
+                                    "join": f"{tname}.{col_name} = {target}.id",
+                                    "source": "inferred",
+                                }
+                                # Avoid duplicates
+                                existing = graph.get(tname, [])
+                                if not any(e["target"] == target and e["join"] == edge["join"] for e in existing):
+                                    graph.setdefault(tname, []).append(edge)
+                                    # Bidirectional
+                                    rev = {"target": tname, "join": f"{target}.id = {tname}.{col_name}", "source": "inferred"}
+                                    graph.setdefault(target, []).append(rev)
+                                break
+    return graph
+
+
+def find_join_path(
+    source: str,
+    target: str,
+    schema_data: dict,
+    max_hops: int = 4,
+) -> list[dict] | None:
+    """
+    BFS to find the shortest join path between two tables.
+    Returns list of edges [{target, join, source}, ...] or None.
+    """
+    if source == target:
+        return []
+
+    graph = build_join_graph(schema_data)
+    if source not in graph:
+        return None
+
+    visited = {source}
+    queue: deque[tuple[str, list[dict]]] = deque([(source, [])])
+
+    while queue:
+        current, path = queue.popleft()
+        if len(path) >= max_hops:
+            continue
+
+        for edge in graph.get(current, []):
+            next_table = edge["target"]
+            if next_table in visited:
+                continue
+
+            new_path = path + [edge]
+            if next_table == target:
+                return new_path
+
+            visited.add(next_table)
+            queue.append((next_table, new_path))
+
+    return None
+
+
+def _infer_join_hints(table_names: list[str], schema_data: dict) -> list[str]:
+    """
+    For a set of tables, find join hints between them using the join graph.
+    Returns human-readable join conditions.
+    """
+    if len(table_names) < 2:
+        return []
+
+    hints = []
+    visited_pairs: set[tuple[str, str]] = set()
+
+    for i, t1 in enumerate(table_names):
+        for t2 in table_names[i + 1:]:
+            pair = tuple(sorted([t1, t2]))
+            if pair in visited_pairs:
+                continue
+            visited_pairs.add(pair)
+
+            path = find_join_path(t1, t2, schema_data)
+            if path:
+                for edge in path:
+                    hints.append(f"{edge['join']} ({edge['source']})")
+
+    return hints

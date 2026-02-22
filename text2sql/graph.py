@@ -1,9 +1,9 @@
 """
 LangGraph state machine — orchestrates the multi-agent Text-to-SQL pipeline.
 
-Flow:  planner → resolver → generator → validator
-                                ↑              │
-                                └──── retry ───┘  (up to MAX_RETRIES)
+Flow:  planner → schema_validator → resolver → generator → validator
+                                                    ↑              │
+                                                    └──── retry ───┘  (up to MAX_RETRIES)
 """
 
 from typing import Any, TypedDict
@@ -12,6 +12,7 @@ from langgraph.graph import StateGraph, END
 
 from text2sql import config
 from text2sql.nodes.planner import planner_node
+from text2sql.nodes.schema_validator import schema_validator_node
 from text2sql.nodes.resolver import resolver_node
 from text2sql.nodes.generator import generator_node
 from text2sql.nodes.validator import validator_node
@@ -23,7 +24,8 @@ class AgentState(TypedDict, total=False):
     """Shared state that flows through every node."""
     question: str               # Original natural language question
     plan: str                   # JSON plan from the planner
-    relevant_tables: list[str]  # Tables selected by the planner
+    relevant_tables: list[str]  # Tables selected by the planner (enriched by resolver)
+    column_type_hints: dict     # Column type info from schema validator
     resolved_values: dict       # term → matched DB values
     sql_query: str              # Generated SQL
     error: str | None           # SQL execution error (triggers retry)
@@ -50,13 +52,15 @@ def build_graph() -> Any:
 
     # Add nodes
     workflow.add_node("planner", planner_node)
+    workflow.add_node("schema_validator", schema_validator_node)
     workflow.add_node("resolver", resolver_node)
     workflow.add_node("generator", generator_node)
     workflow.add_node("validator", validator_node)
 
-    # Linear flow: planner → resolver → generator → validator
+    # Linear flow: planner → schema_validator → resolver → generator → validator
     workflow.set_entry_point("planner")
-    workflow.add_edge("planner", "resolver")
+    workflow.add_edge("planner", "schema_validator")
+    workflow.add_edge("schema_validator", "resolver")
     workflow.add_edge("resolver", "generator")
     workflow.add_edge("generator", "validator")
 

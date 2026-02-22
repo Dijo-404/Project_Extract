@@ -4,6 +4,8 @@ cosine-similarity search for entity resolution.
 
 This solves the "police" problem: the user says "police" but the DB has
 "Defence" or "Government Service". This module finds the closest matches.
+
+Auto-detects GPU (CUDA) for faster embedding if available.
 """
 
 import os
@@ -21,11 +23,27 @@ _model: SentenceTransformer | None = None
 _index: dict | None = None
 
 
+def _detect_device() -> str:
+    """Auto-detect the best available device for embeddings."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            print("[SemanticLayer] GPU detected (CUDA), using GPU for embeddings.")
+            return "cuda"
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            print("[SemanticLayer] Apple Silicon detected (MPS), using GPU for embeddings.")
+            return "mps"
+    except ImportError:
+        pass
+    return "cpu"
+
+
 def _get_model() -> SentenceTransformer:
-    """Lazy-load the embedding model."""
+    """Lazy-load the embedding model on the best available device."""
     global _model
     if _model is None:
-        _model = SentenceTransformer(config.EMBEDDING_MODEL)
+        device = _detect_device()
+        _model = SentenceTransformer(config.EMBEDDING_MODEL, device=device)
     return _model
 
 

@@ -19,27 +19,26 @@ TARGET_SCHEMAS = ["applicant", "host", "quota", "staff"]
 # ── Ollama / LLM ───────────────────────────────────────────────────────────
 OLLAMA_BASE_URL = os.getenv("T2SQL_OLLAMA_URL", "http://localhost:11434")
 PLANNER_MODEL = os.getenv("T2SQL_PLANNER_MODEL", "gpt-oss:latest")
-SQL_MODEL = os.getenv("T2SQL_SQL_MODEL", "qwen2.5-coder:14b")
+SQL_MODEL = os.getenv("T2SQL_SQL_MODEL", "qwen2.5-coder:32b")
 
 # ── Embeddings ──────────────────────────────────────────────────────────────
-# Small, fast model for CPU — good enough for matching lookup values
+# Small, fast model — works on CPU, auto-detects GPU if available
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 # ── Pipeline ────────────────────────────────────────────────────────────────
 MAX_RETRIES = 3                 # Max SQL generation retries on error
 SEMANTIC_TOP_K = 5              # Top-K results from semantic value search
-LLM_TIMEOUT = 120               # Seconds to wait for Ollama response (CPU is slow)
-SCHEMA_CACHE_PATH = os.path.join(
-    os.path.dirname(__file__), ".cache", "schema.json"
-)
-VALUE_INDEX_CACHE_PATH = os.path.join(
-    os.path.dirname(__file__), ".cache", "value_index.pkl"
-)
+LLM_TIMEOUT = 180               # Seconds to wait for Ollama response (32b model needs more time)
+
+_CACHE_DIR = os.path.join(os.path.dirname(__file__), ".cache")
+SCHEMA_CACHE_PATH = os.path.join(_CACHE_DIR, "schema.json")
+VALUE_INDEX_CACHE_PATH = os.path.join(_CACHE_DIR, "value_index.pkl")
+QUERY_CACHE_PATH = os.path.join(_CACHE_DIR, "query_history.json")
 
 # Human-readable descriptions for key tables. Helps the planner pick the
-# right tables without reading all 228 column lists.
+# right tables without reading all column lists.
 TABLE_DESCRIPTIONS = {
-    "applicant.applicant_detail": "Core student/applicant profiles: name, email, phone, DOB, gender, religion, category, blood group, course, status",
+    "applicant.applicant_detail": "Core student/applicant profiles: first_name, last_name, full_name, email, phone, DOB, gender (uuid FK), religion (uuid FK), category, blood_group, course_id, user_id (FK to host.users), status",
     "applicant.parent_detail": "Parent/guardian info linked to applicants: name, occupation (free-text), phone, employer, income. JOIN via applicant_detail_id",
     "applicant.applications": "Application submissions: form data, status (draft/submitted/reviewed), stage, completion percentage",
     "applicant.occupations": "Lookup table of occupation names (Agriculture, Business, Defence, Doctor, Engineer, Government Service, etc.)",
@@ -53,13 +52,14 @@ TABLE_DESCRIPTIONS = {
     "applicant.address_detail": "Applicant addresses: street, city, district, state, pincode",
     "applicant.document_uploads": "Uploaded documents: type, file URL, verification status",
     "applicant.payment_transactions": "Payment records: amount, method, status, transaction ID",
-    "applicant.genders": "Gender lookup values",
+    "applicant.genders": "Gender lookup table (id uuid, name varchar). applicant_detail.gender is a UUID FK to this table",
     "applicant.blood_groups": "Blood group lookup values",
     "applicant.states": "Indian states lookup",
     "applicant.districts": "District lookup values",
     "applicant.cities": "City lookup values",
-    "host.users": "System users (staff/admin): name, email, role, department",
-    "host.roles": "User roles: name, permissions",
+    "host.users": "System users: email, first_name, last_name, role (varchar storing role NAME like 'Student', 'Faculty'), department_id. The 'role' column is TEXT, not a UUID FK",
+    "host.roles": "Role definitions: id (uuid), name (varchar), description, is_default, hierarchy_level",
+    "host.user_roles": "Junction table: user_id (uuid FK to users), role_id (uuid FK to roles), is_primary. Use for many-to-many user-role lookups",
     "host.institutions": "Institution/college details: name, code, address, contact",
     "quota.seats": "Seat allocation: course, category, total seats, filled seats",
     "quota.v_course_seat_availability": "VIEW: course-wise seat availability summary",
